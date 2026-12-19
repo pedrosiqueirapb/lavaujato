@@ -11,7 +11,8 @@ select tables_are(
   'public',
   array[
     'site_config', 'services', 'plans', 'promotions', 'products', 'portfolio_posts', 'workspace_photos',
-    'clients', 'pets', 'payment_links'
+    'clients', 'pets', 'payment_links',
+    'login_attempts'  -- interna (backend-only): limite de tentativas de login
   ],
   'inventario das tabelas de public confere com o documentado'
 );
@@ -44,10 +45,10 @@ select ok(
     select 1
       from pg_proc p
      where p.pronamespace = 'public'::regnamespace
-       and p.proname <> 'rls_auto_enable'
+       and p.proname not in ('rls_auto_enable', 'register_login_attempt', 'release_login_attempt')
        and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
   ),
-  'nenhuma funcao propria em public alem de rls_auto_enable'
+  'nenhuma funcao propria em public alem de rls_auto_enable, register_login_attempt e release_login_attempt'
 );
 
 select * from finish();

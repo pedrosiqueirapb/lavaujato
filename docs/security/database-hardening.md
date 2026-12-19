@@ -35,9 +35,9 @@ Se algum dia quiser migrar a autenticação para o Supabase Auth, as operações
 | `clients` | **Administrativa** | Somente rotas admin | Dados pessoais criptografados na aplicação |
 | `pets` | **Administrativa** | Somente rotas admin | |
 | `payment_links` | **Administrativa** (com leitura pública por `slug` pelo servidor em `/pagamento/[slug]`) | Rotas admin + `getPaymentLinkBySlug` | O `slug` tem 96 bits de entropia |
-| Tabelas internas (automations, logs, tarefas) | **Não existem** | n/a | Se forem criadas, não podem receber policy pública (ver §5) |
+| `login_attempts` | **Interna (backend-only)** | Somente `service_role`, pela rota de login | Contador de falhas de login por IP (HMAC, nunca o IP em texto puro). Sem policies (ver §5.1) |
 
-Outros objetos no repositório: **views, RPCs, triggers, Edge Functions, Realtime: nenhum**. Nenhuma função própria é criada por esta migration. No banco remoto existem a função `public.rls_auto_enable()` e o event trigger `ensure_rls` (ver §4.1), que **não** vêm do repositório e são **preservados**. O bucket `site-images` é público.
+Outros objetos no repositório: **views, triggers, Edge Functions, Realtime: nenhum**. As únicas funções próprias são `public.register_login_attempt` e `public.release_login_attempt` (F-03, ver §5.1); ela não faz parte da migration de endurecimento. No banco remoto existem a função `public.rls_auto_enable()` e o event trigger `ensure_rls` (ver §4.1), que **não** vêm do repositório e são **preservados**. O bucket `site-images` é público.
 
 ---
 
@@ -52,6 +52,8 @@ Outros objetos no repositório: **views, RPCs, triggers, Edge Functions, Realtim
 | `supabase/tests/database/02_backend_service_role.test.sql` | novo | 8 testes: `service_role` continua operando; constraints valem. |
 | `supabase/tests/database/03_functions.test.sql` | novo | 6 testes: privilégios padrão de funções (global e do schema `public`) e função de prova criada e descartada na transação. |
 | `supabase/tests/database/04_storage.test.sql` | novo | 8 testes: bucket e `storage.objects`. |
+| `supabase/migrations/20261219000000_login_rate_limit.sql` | novo (F-03) | Tabela `login_attempts` e funções `register_login_attempt` e `release_login_attempt` (§5.1). **Ainda não aplicada no Supabase.** |
+| `supabase/tests/database/05_login_attempts.test.sql` | novo (F-03) | 53 testes: tabela interna, RLS, privilégios, funções, reserva atômica, bloqueio, devolução, expiração, limpeza. |
 | `supabase/schema.sql` | alterado | Só um comentário no topo informando que a fonte de verdade agora são as migrations. |
 | `docs/security/database-hardening.md` | novo | Este documento. |
 
@@ -86,13 +88,31 @@ A função `public.replace_client_pets(uuid, jsonb)`, que resolveria a base do a
 
 ---
 
-## 5. Tabelas internas futuras
+## 5. Tabelas internas
 
-Hoje **não existem** tabelas de automação, logs ou tarefas. Para quando surgirem (por exemplo a tabela de tentativas de login sugerida em F-03):
+Para novas tabelas de automação, logs ou tarefas (e como regra para `login_attempts`):
 - Criar **sem policies**, com RLS ligado.
 - Os `default privileges` da migration já impedem que `anon`/`authenticated` recebam acesso automaticamente.
 - Se o projeto expuser outros schemas na Data API, prefira um schema que **não** esteja exposto (por exemplo `private`) e acesse só pelo backend.
 - O teste `00_inventory` falha se uma tabela nova aparecer em `public`, forçando a classificação.
+
+### 5.1 `login_attempts`: limite de tentativas de login (F-03)
+
+Substitui o contador em memória (um por instância serverless) por um contador persistente e compartilhado.
+
+| Item | Decisão |
+|---|---|
+| Classificação | Interna, backend-only: RLS ligado, **nenhuma policy**, sem privilégios para `anon`/`authenticated`, acesso total só para `service_role`. |
+| Identificação do cliente | `key_hash` = HMAC-SHA256 do IP com `PII_HMAC_SECRET`, calculado pela aplicação. O IP **não** é armazenado em texto puro nem registrado em log. A tabela rejeita (`check`) qualquer chave que não seja 64 caracteres hexadecimais. |
+| Regra | 5 tentativas (senha ou TOTP incorretos) por IP em 15 minutos; a 5ª ainda é avaliada, mas inicia o bloqueio de 15 minutos desse IP. O bloqueio **sempre expira**; não há bloqueio permanente nem limite global. Login completo e bem-sucedido apaga o contador do IP. Pedir o código TOTP com a senha correta (sem informá-lo) devolve a reserva (`release_login_attempt`) e não conta. |
+| Atomicidade | Modelo de reserva: a rota chama `public.register_login_attempt(p_key, p_max_attempts, p_window_seconds, p_block_seconds)` ANTES de avaliar credenciais. `INSERT ... ON CONFLICT DO UPDATE` trava a linha e entrega um número único a cada requisição; só as de 1 a 5 (`out_allowed`) avaliam credenciais, então requisições simultâneas não ultrapassam o limite. Com bloqueio vigente, novas requisições são negadas **sem alterar a linha** (`attempts`, `blocked_until` e `updated_at` ficam intactos), então o bloqueio nunca é prorrogado e o contador reflete só as reservas 1 a 5. Se a 5ª reserva for uma senha correta que apenas pediu o TOTP, `release_login_attempt` a devolve (`attempts` = 4) e remove o bloqueio. A limpeza diária nunca apaga um bloqueio vigente. |
+| Permissões da função | `SECURITY INVOKER` (não eleva privilégios), `search_path = ''` com objetos qualificados, `EXECUTE` **só** para `service_role` (revogado de `PUBLIC`, `anon` e `authenticated`). |
+| Limpeza | A própria função apaga registros sem atividade há mais de 1 dia (índice em `updated_at`). |
+| Falha fechada | Se o Supabase, `PII_HMAC_SECRET` ou o IP do cliente (em produção) estiverem indisponíveis, o login retorna erro genérico e **não autentica**. Não há fallback em memória. |
+| Origem do IP | `x-vercel-forwarded-for` (definido pela Vercel), depois `x-real-ip`, depois o primeiro item de `x-forwarded-for`. Cada valor é validado como IPv4/IPv6 (`net.isIP`); inválidos são ignorados. Em produção, sem IP válido o login falha fechado (nunca há contador compartilhado). Fora da Vercel esses cabeçalhos só são confiáveis se o proxy os sobrescrever. |
+| Desbloqueio de emergência | Manual, no SQL Editor: `delete from public.login_attempts;` (apaga todos os contadores; não há outros dados na tabela). |
+
+A migration usa os `default privileges` já aplicados (global sem `PUBLIC`; `service_role` no schema `public`) e ainda declara os privilégios desta tabela e função de forma explícita. Não altera outras tabelas, funções ou permissões.
 
 ---
 
@@ -105,10 +125,10 @@ cd ~/Desktop/"Projetos Antigravity"/"Lava Au Jato"
 supabase init          # só uma vez; cria supabase/config.toml (não sobrescreve migrations nem tests)
 supabase start         # sobe um Postgres/Supabase LOCAL
 supabase db reset      # aplica as migrations na base local
-supabase test db       # roda os testes pgTAP (41 testes, todos em transação com rollback)
+supabase test db       # roda os testes pgTAP (94 testes, todos em transação com rollback)
 ```
 
-Resultado esperado: os 5 arquivos passam (`Result: PASS`).
+Resultado esperado: os 6 arquivos passam (`Result: PASS`).
 
 > `supabase init` usa um assistente que pode pedir confirmações. Se a versão da CLI exigir ajustar `major_version` do Postgres, use a mesma do projeto remoto (Dashboard em Settings, Infrastructure).
 
@@ -139,8 +159,9 @@ Nenhum destes itens foi executado.
    Não é recomendado devolver privilégios a `anon`/`authenticated`.
 6. **`replace_client_pets` (adiada)**: ver §4.2. Não faz parte desta migration; criar em migration própria junto da integração no código (mudança de aplicação, não feita).
 7. **Extensão `pgcrypto` em `public`** (criada pelo baseline): o `revoke` já impede `anon` de chamar suas funções, mas o Advisor do Supabase pode avisar "extension in public". `gen_random_uuid()` é do núcleo do PostgreSQL (13+) e não depende dela. Mover ou remover a extensão é opcional e deve ser feito manualmente, depois de verificar que nada a usa.
-8. **Supabase Advisors (Dashboard):** rodar *Security Advisor*. Os avisos INFO "RLS enabled, no policy" são **esperados** neste desenho e não devem ser silenciados criando policies.
-9. **Pendência residual: privilégios padrão de `supabase_admin`.** O diagnóstico remoto apontou privilégios padrão (`pg_default_acl`) do papel `supabase_admin` (gerenciado pela plataforma). A migration só ajusta os defaults do papel `postgres`; **não** modifica os de `supabase_admin`, e eles **não foram alterados**. Objetos futuros criados por `supabase_admin` (não pelas migrations) podem herdar acesso para `anon`/`authenticated`. Mitigação atual: as migrations rodam como `postgres`, e o RLS segue ligado. Revisar depois, com decisão explícita, se e como tratar (exige papel com permissão sobre `supabase_admin`, que o Dashboard normalmente não oferece) e conferir com `select defaclrole::regrole, defaclnamespace::regnamespace, defaclobjtype, defaclacl from pg_default_acl;`.
+8. **Supabase Advisors (Dashboard):** rodar *Security Advisor*. Os avisos INFO "RLS enabled, no policy" são **esperados** neste desenho (inclusive em `login_attempts`) e não devem ser silenciados criando policies.
+9. **Aplicar a migration da F-03 ANTES de publicar o código** que a usa (`20261219000000_login_rate_limit.sql`). Sem a tabela e a função, o login falha fechado (erro genérico) e ninguém consegue entrar. `PII_HMAC_SECRET` precisa estar definido na Vercel Production. Depois de aplicar, conferir: `select relrowsecurity from pg_class where oid = 'public.login_attempts'::regclass;` e `select grantee, privilege_type from information_schema.role_table_grants where table_name = 'login_attempts';` (somente `service_role`).
+10. **Pendência residual: privilégios padrão de `supabase_admin`.** O diagnóstico remoto apontou privilégios padrão (`pg_default_acl`) do papel `supabase_admin` (gerenciado pela plataforma). A migration só ajusta os defaults do papel `postgres`; **não** modifica os de `supabase_admin`, e eles **não foram alterados**. Objetos futuros criados por `supabase_admin` (não pelas migrations) podem herdar acesso para `anon`/`authenticated`. Mitigação atual: as migrations rodam como `postgres`, e o RLS segue ligado. Revisar depois, com decisão explícita, se e como tratar (exige papel com permissão sobre `supabase_admin`, que o Dashboard normalmente não oferece) e conferir com `select defaclrole::regrole, defaclnamespace::regnamespace, defaclobjtype, defaclacl from pg_default_acl;`.
 
 ---
 
@@ -149,7 +170,7 @@ Nenhum destes itens foi executado.
 | Decisão | Por quê |
 |---|---|
 | **Retenção de dados de clientes excluídos** (achado F-09) | Hoje a exclusão é lógica (`is_deleted = true`) e os dados pessoais permanecem. É preciso definir por quanto tempo guardar e quando apagar de verdade (LGPD). Não foi implementada para não apagar dados sem uma regra definida. |
-| **Tabela de tentativas de login** (achado F-03) | O limite de tentativas precisa de armazenamento persistente. Exige uma tabela interna nova e mudança de código; não foi criada aqui para não ficar sem uso. Quando criada, seguir o §5. |
+| **Limite global de tentativas de login** | A F-03 limita por IP. Um limite global (contra ataques distribuídos) foi deixado de fora de propósito: um atacante poderia bloquear o próprio dono. Reavaliar se houver sinais de ataque distribuído. |
 | **Moderação de arquivos órfãos no Storage** (F-09) | Remover fotos de clientes e pets excluídos do bucket exige mudança na aplicação. |
 | **Reautenticação em operações destrutivas** (F-12) | Mudança de aplicação (exigir 2FA ao excluir cliente), fora do banco. |
 
@@ -158,6 +179,6 @@ Nenhum destes itens foi executado.
 ## 9. Verificação cruzada: nada depende de permissão excessiva
 
 - A aplicação só usa `getSupabase()` (`service_role`) em `src/lib/services/storage.service.ts`. Não há cliente Supabase com `anon key` em nenhum arquivo.
-- Nenhum trecho do código chama `rpc(`, `auth.` nem `realtime`; por isso o `revoke` não quebra nenhum fluxo.
+- Os únicos usos de `rpc(` são `register_login_attempt` e `release_login_attempt` (F-03), com `service_role`; nenhum trecho chama `auth.` nem `realtime`. O `revoke` não quebra nenhum fluxo.
 - `service_role` mantém todos os privilégios e continua ignorando o RLS (comportamento padrão da plataforma, não alterado).
 - O teste `02_backend_service_role` demonstra que as operações do painel (inserir, ler, apagar em tabelas de conteúdo e administrativas) continuam funcionando.

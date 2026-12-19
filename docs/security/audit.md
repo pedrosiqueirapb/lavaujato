@@ -110,8 +110,9 @@
 - **Correção:** tornar o 2FA obrigatório (falhar o login se faltar) ou, no mínimo, registrar no log de forma visível que o painel está sem 2FA.
 
 #### F-03: Limite de tentativas de login não persistente e dependente do IP
-- **Status:** CONFIRMADO (armazenamento em memória). O IP forjável é **SUSPEITO**.
-- **Arquivos:** `src/lib/security/rate-limiter.ts:6`; `src/app/api/auth/login/route.ts:7-8, 11, 32, 54`
+- **Status:** CORRIGIDO NO CÓDIGO, NÃO PUBLICADO (aguardando aplicação da migration `20261219000000_login_rate_limit.sql` e deploy). Situação original: CONFIRMADO (armazenamento em memória); o IP forjável era **SUSPEITO**.
+- **Correção implementada:** contador persistente na tabela interna `public.login_attempts` (RLS sem policies, só `service_role`), reservado de forma atômica (antes de avaliar credenciais) por `public.register_login_attempt` e `public.release_login_attempt` (`SECURITY INVOKER`, `search_path` vazio, `EXECUTE` só para `service_role`). Regra: 5 tentativas (senha ou TOTP) por IP em 15 min; a 5ª inicia o bloqueio de 15 min; durante o bloqueio as requisições são negadas sem alterar o registro (sem extensão) e a devolução da 5ª reserva (senha correta pedindo TOTP) remove o bloqueio; o bloqueio sempre expira; login completo limpa o contador. O IP é guardado só como HMAC-SHA256 com `PII_HMAC_SECRET`. O login falha fechado se o Supabase estiver indisponível ou, em produção, se não houver IP válido (IPv4/IPv6). IP lido de `x-vercel-forwarded-for`, `x-real-ip` e `x-forwarded-for`, nessa ordem. Detalhes em `database-hardening.md` §5.1. Não há limite global (decisão registrada) nem limite por conta.
+- **Arquivos (estado original, antes da correção):** `src/lib/security/rate-limiter.ts:6`; `src/app/api/auth/login/route.ts:7-8, 11, 32, 54`
 - **Evidência:**
   ```ts
   const attemptStore = new Map<string, RateLimitRecord>();          // rate-limiter.ts:6
@@ -308,7 +309,7 @@ Nenhuma consulta foi feita ao Supabase remoto, à Vercel ou ao Asaas. Verifique:
 ### P1 (fazer primeiro)
 1. **F-01:** fazer `encryptPII` falhar de forma explícita quando faltar chave. Conferir no banco se existem registros de clientes em texto puro.
 2. **F-02:** tornar o 2FA obrigatório e confirmar o valor de `ADMIN_2FA_SECRET` na Vercel.
-3. **F-03:** persistir o limite de tentativas de login (tabela no Supabase ou Redis) e também limitar o 2FA por conta.
+3. **F-03:** *(código e migration prontos, aguardando aplicação e publicação)* limite de tentativas de login persistente por IP no Supabase. Um limite adicional por conta ou global não foi implementado de propósito.
 4. §8, itens 1 a 7: validar RLS, grants, bucket e variáveis da Vercel no Dashboard. Rotacionar as chaves compartilhadas no chat.
 
 ### P2
