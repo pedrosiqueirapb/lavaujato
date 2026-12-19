@@ -1,3 +1,5 @@
+import { validateTwoFactorSecret } from './src/lib/security/two-factor-config.mjs';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -45,4 +47,21 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * Impede publicar em produção uma versão sem 2FA configurado.
+ * Só roda no build de produção da Vercel (VERCEL_ENV === 'production'); desenvolvimento local,
+ * previews e builds locais não exigem a configuração de produção. O runtime também falha fechado
+ * (ver src/lib/security/session.ts). Nunca imprime o valor do segredo.
+ */
+export default function config(phase) {
+  if (phase === 'phase-production-build' && process.env.VERCEL_ENV === 'production') {
+    const result = validateTwoFactorSecret(process.env.ADMIN_2FA_SECRET);
+    if (!result.valid) {
+      throw new Error(
+        `[Segurança] Build de produção bloqueado: ADMIN_2FA_SECRET inválido (${result.reason}). ` +
+          'Configure um segredo TOTP Base32 válido na Vercel (Production) antes de publicar.'
+      );
+    }
+  }
+  return nextConfig;
+}
