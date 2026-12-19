@@ -1,3 +1,6 @@
+-- ATENCAO: a fonte de verdade do banco agora sao os arquivos em supabase/migrations/.
+-- Este arquivo e uma copia do estado inicial (baseline). Para o endurecimento de
+-- permissoes, veja supabase/migrations/20261204000100_harden_database_access.sql.
 -- =====================================================================
 -- LAV AU JATO - ESQUEMA DO BANCO (Supabase / PostgreSQL)
 -- Cole este arquivo inteiro no Supabase: SQL Editor > New query > Run
