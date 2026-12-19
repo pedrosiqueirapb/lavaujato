@@ -4,6 +4,7 @@ import { StorageService } from '@/lib/services/storage.service';
 import { AsaasService } from '@/lib/services/asaas.service';
 import { buildPixPayload } from '@/lib/utils/pix';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/security/session';
+import { assertPIIEncryptionReady } from '@/lib/security/pii-crypto';
 import { PaymentMethod } from '@/lib/types';
 import { safeMessage, GENERIC_ERROR } from '@/lib/utils/errors';
 
@@ -106,6 +107,9 @@ export async function POST(request: Request) {
       if (!isValidCpfCnpj(data.cpfCnpj)) {
         return errorResponse(new Error('CPF/CNPJ inválido.'), 400);
       }
+      // Garante que a criptografia de PII está configurada ANTES de chamar o Asaas:
+      // sem a chave, nada é criado no Asaas nem gravado no banco.
+      assertPIIEncryptionReady();
       // Cria/atualiza no Asaas ANTES de salvar: se o Asaas recusar, nada é gravado.
       const asaasCustomerId = await AsaasService.upsertCustomer({
         asaasCustomerId: data.asaasCustomerId,
