@@ -3,14 +3,18 @@ import { validateTwoFactorSecret } from './src/lib/security/two-factor-config.mj
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  swcMinify: true,
   images: {
     remotePatterns: [{ protocol: 'https', hostname: '**.supabase.co' }],
   },
-  // Configuracao universal de build para compatibilidade Hostinger/VPS
-  webpack: (config) => {
-    config.resolve.fallback = { fs: false, net: false, tls: false };
-    return config;
+  // Turbopack (padrao no Next.js 16). Equivale ao antigo resolve.fallback do Webpack
+  // ({ fs: false, net: false, tls: false }): no bundle do navegador, esses modulos de Node
+  // viram um modulo vazio.
+  turbopack: {
+    resolveAlias: {
+      fs: { browser: './src/lib/empty-module.ts' },
+      net: { browser: './src/lib/empty-module.ts' },
+      tls: { browser: './src/lib/empty-module.ts' },
+    },
   },
   async headers() {
     return [

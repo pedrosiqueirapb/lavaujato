@@ -10,8 +10,8 @@ import { safeMessage, GENERIC_ERROR } from '@/lib/utils/errors';
 
 export const dynamic = 'force-dynamic';
 
-function isAuthenticated(): boolean {
-  const token = cookies().get(SESSION_COOKIE_NAME)?.value;
+async function isAuthenticated(): Promise<boolean> {
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   return !!verifySessionToken(token)?.authenticated;
 }
 
@@ -40,7 +40,7 @@ function isValidCpfCnpj(v: string): boolean {
 }
 
 export async function GET(request: Request) {
-  if (!isAuthenticated()) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
+  if (!(await isAuthenticated())) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
 
   try {
     const url = new URL(request.url);
@@ -81,7 +81,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isAuthenticated()) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
+  if (!(await isAuthenticated())) return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
 
   try {
     const body = await request.json();

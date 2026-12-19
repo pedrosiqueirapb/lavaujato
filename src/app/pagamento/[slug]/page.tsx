@@ -12,8 +12,9 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function PaymentPage({ params }: { params: { slug: string } }) {
-  const link = await StorageService.getPaymentLinkBySlug(params.slug).catch(() => null);
+export default async function PaymentPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const link = await StorageService.getPaymentLinkBySlug(slug).catch(() => null);
   if (!link || link.status === 'CANCELLED') notFound();
 
   const qr = link.pixPayload

@@ -11,7 +11,7 @@ const FOLDERS = ['services', 'plans', 'portfolio', 'workspace', 'promotions', 'p
 const MAX_BYTES = 5 * 1024 * 1024;
 
 export async function POST(request: Request) {
-  const token = cookies().get(SESSION_COOKIE_NAME)?.value;
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   if (!verifySessionToken(token)?.authenticated) {
     return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
   }

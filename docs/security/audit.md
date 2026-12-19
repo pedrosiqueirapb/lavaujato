@@ -126,6 +126,7 @@
 
 #### F-04: Dependências com advisories (resultado do `npm audit --omit=dev`)
 - **Status:** CONFIRMADO (relatado pelo scanner). A explorabilidade é **SUSPEITA** para cada item.
+- **Correção aplicada (pendente de build/validação):** `next` 14.2.35 → 16.5.3, `react`/`react-dom` 18.3.1 → 19.3.1, `@types/react` 19.3.4, `@types/react-dom` 19.3.0; `cookies()` e `params` assíncronos; Turbopack (padrão) com `turbopack.resolveAlias` no lugar do `webpack` customizado; `swcMinify` removido; script `next lint` removido (removido no Next 16 e o projeto não tinha ESLint configurado). Exige Node.js ≥ 20.9. Rode `npm ci`, `npm run build` e `npm audit --omit=dev` antes de publicar. `zod` (sem uso) segue pendente de remoção.
 - **Arquivo:** `package.json`; `next.config.mjs:5-7`
 - **Saída resumida:** 6 vulnerabilidades (1 crítica, 3 altas, 2 baixas).
 
