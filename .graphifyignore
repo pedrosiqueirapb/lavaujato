@@ -1,0 +1,51 @@
+# Graphify - exclusoes (sintaxe do .gitignore). O .gitignore tambem e respeitado.
+# Segredos e credenciais
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+id_rsa*
+*secret*
+*credential*
+*token*
+# Dados reais, backups, dumps, exportacoes, logs, uploads
+*.backup
+*.bak
+*.dump
+*.sql.gz
+*.csv
+*.xlsx
+*.log
+logs/
+uploads/
+.data-store.json
+# Gerados e dependencias
+node_modules/
+.next/
+out/
+dist/
+build/
+coverage/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+package-lock.json
+# Midia e binarios (sem analise semantica nesta primeira execucao)
+/public/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.svg
+*.ico
+*.pdf
+*.mp4
+*.mov
+# Saida do proprio Graphify
+graphify-out/

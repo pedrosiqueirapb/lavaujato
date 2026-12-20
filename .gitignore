@@ -41,3 +41,6 @@ next-env.d.ts
 *.AppImage
 *.deb
 
+
+# graphify (mapa local, nao versionar)
+graphify-out/
